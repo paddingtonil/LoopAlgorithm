@@ -316,6 +316,8 @@ public struct Algorithm {
                 riseScale: rcRiseScale)
         }
 
+        var forecastInsulinEffects = insulinEffects
+
         if let latestGlucose = glucoseHistory.last {
             var integralClamp: IntegralRCClampSettings?
             if emulation.integralRCClamp,
@@ -346,7 +348,9 @@ public struct Algorithm {
                 // Negative insulin clamp: only the forecast sees the clamped series. `insulinEffects` stays raw
                 // because the counteraction effects (carb absorption) were computed from it.
                 if experiments.contains(.negativeInsulinClamp), let activeInsulin, activeInsulin < 0 {
-                    effects.append(clampNegativeInsulinEffect(insulinEffects))
+                    // The output reports the series the forecast used, so the effect rows add up to the prediction.
+                    forecastInsulinEffects = clampNegativeInsulinEffect(insulinEffects)
+                    effects.append(forecastInsulinEffects)
                 } else {
                     effects.append(insulinEffects)
                 }
@@ -410,7 +414,7 @@ public struct Algorithm {
         return LoopPrediction(
             glucose: prediction,
             effects: LoopAlgorithmEffects(
-                insulin: insulinEffects,
+                insulin: forecastInsulinEffects,
                 carbs: carbEffects,
                 carbStatus: carbStatus,
                 retrospectiveCorrection: retrospectiveCorrectionEffects,

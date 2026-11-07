@@ -136,7 +136,12 @@ final class AlgorithmExperimentsTests: XCTestCase {
 
         XCTAssertLessThan(standard.activeInsulin!, 0)
         XCTAssertEqual(clamped.activeInsulin, standard.activeInsulin)
-        XCTAssertEqual(clamped.effects.insulin, standard.effects.insulin, "the stored insulin effect stays raw")
+        // The reported insulin effect is the series the forecast used, so the effect rows add up to the prediction.
+        XCTAssertEqual(clamped.effects.insulin, Algorithm.clampNegativeInsulinEffect(standard.effects.insulin))
+        XCTAssertNotEqual(clamped.effects.insulin, standard.effects.insulin)
+        let clampedValues = clamped.effects.insulin.map { $0.quantity.doubleValue(for: unit) }
+        XCTAssertTrue(zip(clampedValues, clampedValues.dropFirst()).allSatisfy { $1 <= $0 }, "no rising steps remain")
+        // Counteraction (carb absorption) was computed from the raw series and does not change.
         XCTAssertEqual(clamped.effects.insulinCounteraction.map { $0.effect.quantity.doubleValue(for: unit) },
                        standard.effects.insulinCounteraction.map { $0.effect.quantity.doubleValue(for: unit) })
         XCTAssertGreaterThan(standard.predictedGlucose.last!.quantity.doubleValue(for: unit), 180)
