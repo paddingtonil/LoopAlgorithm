@@ -24,6 +24,24 @@ extension ExperimentParameters.PostLowRiseCut {
 
 extension Algorithm {
 
+    /// Removes the rising steps (caused by negative net insulin) from a cumulative insulin glucose effect
+    /// series: each step keeps its fall and loses its rise. The first value is kept as is.
+    static func clampNegativeInsulinEffect(_ effects: [GlucoseEffect]) -> [GlucoseEffect] {
+        guard let first = effects.first else { return [] }
+        let unit = LoopUnit.milligramsPerDeciliter
+        var previous = first.quantity.doubleValue(for: unit)
+        var running = previous
+        var clamped = [first]
+        clamped.reserveCapacity(effects.count)
+        for effect in effects.dropFirst() {
+            let value = effect.quantity.doubleValue(for: unit)
+            running += Swift.min(0, value - previous)
+            previous = value
+            clamped.append(GlucoseEffect(startDate: effect.startDate, quantity: LoopQuantity(unit: unit, doubleValue: running)))
+        }
+        return clamped
+    }
+
     /// The volatility band: each predicted point τ minutes ahead is lowered by
     /// `gain × σ5 × (τ/5)^exponent` up to `horizon`, tapering to zero by `taperEnd`.
     static func volatilityBanded(_ glucose: [PredictedGlucoseValue], band: ExperimentParameters.VolatilityBand,

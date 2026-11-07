@@ -102,6 +102,86 @@ final class AlgorithmExperimentsTests: XCTestCase {
                                             volatilityBaseline: 5), ExperimentParameters.none)
     }
 
+    // MARK: - Negative insulin clamp
+
+    private func zeroTemps(until now: Date, hours: Int) -> [FixtureInsulinDose] {
+        (0..<(hours * 2)).map { i in
+            let start = now.addingTimeInterval(-Double(hours * 2 - i) * .minutes(30))
+            return FixtureInsulinDose(deliveryType: .basal, startDate: start, endDate: start.addingTimeInterval(.minutes(30)), volume: 0)
+        }
+    }
+
+    func testClampKeepsFallsAndFlattensRises() {
+        let now = Date()
+        let values: [Double] = [0, -5, -3, -8, -8, -2]
+        let series = values.enumerated().map {
+            GlucoseEffect(startDate: now.addingTimeInterval(Double($0.offset) * .minutes(5)), quantity: .glucose($0.element))
+        }
+        let clamped = Algorithm.clampNegativeInsulinEffect(series).map { $0.quantity.doubleValue(for: unit) }
+        XCTAssertEqual(clamped, [0, -5, -5, -10, -10, -10])
+        XCTAssertTrue(Algorithm.clampNegativeInsulinEffect([]).isEmpty)
+    }
+
+    func testNegativeInsulinClampRemovesTheCorrectionForMissingInsulin() {
+        // Two hours of zero temp basal (IOB below zero) at flat glucose: the standard forecast rises for the
+        // missing insulin and recommends a bolus; with the clamp it does not.
+        let now = ISO8601DateFormatter().date(from: "2024-01-03T12:00:00+0000")!
+        var input = AlgorithmInputFixture.mock(for: now)
+        input.recommendationType = .automaticBolus
+        input.glucoseHistory = glucoseSeries(Array(repeating: 130, count: 37), endingAt: now.addingTimeInterval(.minutes(-1)))
+        input.doses = zeroTemps(until: now, hours: 2)
+        let standard = Algorithm.run(input: input)
+        input.experiments = [.negativeInsulinClamp]
+        let clamped = Algorithm.run(input: input)
+
+        XCTAssertLessThan(standard.activeInsulin!, 0)
+        XCTAssertEqual(clamped.activeInsulin, standard.activeInsulin)
+        XCTAssertEqual(clamped.effects.insulin, standard.effects.insulin, "the stored insulin effect stays raw")
+        XCTAssertEqual(clamped.effects.insulinCounteraction.map { $0.effect.quantity.doubleValue(for: unit) },
+                       standard.effects.insulinCounteraction.map { $0.effect.quantity.doubleValue(for: unit) })
+        XCTAssertGreaterThan(standard.predictedGlucose.last!.quantity.doubleValue(for: unit), 180)
+        XCTAssertLessThan(clamped.predictedGlucose.last!.quantity.doubleValue(for: unit),
+                          standard.predictedGlucose.last!.quantity.doubleValue(for: unit) - 40)
+        XCTAssertGreaterThan(standard.recommendation!.automatic!.bolusUnits!, 0.3)
+        XCTAssertLessThan(clamped.recommendation!.automatic!.bolusUnits!, standard.recommendation!.automatic!.bolusUnits!)
+    }
+
+    func testNegativeInsulinClampIsInertWhenInsulinOnBoardIsNotNegative() {
+        let now = ISO8601DateFormatter().date(from: "2024-01-03T12:00:00+0000")!
+        var input = AlgorithmInputFixture.mock(for: now)
+        input.recommendationType = .automaticBolus
+        input.doses = [FixtureInsulinDose(deliveryType: .bolus, startDate: now.addingTimeInterval(.minutes(-20)),
+                                          endDate: now.addingTimeInterval(.minutes(-20) + 20), volume: 1)]
+        let standard = Algorithm.run(input: input)
+        input.experiments = [.negativeInsulinClamp]
+        let clamped = Algorithm.run(input: input)
+        XCTAssertGreaterThanOrEqual(standard.activeInsulin!, 0)
+        assertSameOutput(standard, clamped)
+    }
+
+    func testNegativeInsulinClampSwitchesOnExactlyWhenInsulinOnBoardTurnsNegative() {
+        // One hour of zero temp (IOB about -0.95) plus a bolus 10 min ago, sized to put IOB just either side of zero.
+        let now = ISO8601DateFormatter().date(from: "2024-01-03T12:00:00+0000")!
+        func run(bolus: Double, clamp: Bool) -> AlgorithmOutput<FixtureCarbEntry> {
+            var input = AlgorithmInputFixture.mock(for: now)
+            input.recommendationType = .automaticBolus
+            input.glucoseHistory = glucoseSeries(Array(repeating: 130, count: 37), endingAt: now.addingTimeInterval(.minutes(-1)))
+            input.doses = zeroTemps(until: now, hours: 1)
+                + [FixtureInsulinDose(deliveryType: .bolus, startDate: now.addingTimeInterval(.minutes(-10)),
+                                      endDate: now.addingTimeInterval(.minutes(-10) + 20), volume: bolus)]
+            input.experiments = clamp ? [.negativeInsulinClamp] : []
+            return Algorithm.run(input: input)
+        }
+        let aboveZero = run(bolus: 1.0, clamp: false)
+        XCTAssertGreaterThan(aboveZero.activeInsulin!, 0)
+        assertSameOutput(aboveZero, run(bolus: 1.0, clamp: true))
+
+        let belowZero = run(bolus: 0.9, clamp: false)
+        XCTAssertLessThan(belowZero.activeInsulin!, 0)
+        XCTAssertNotEqual(belowZero.predictedGlucose.last!.quantity.doubleValue(for: unit),
+                          run(bolus: 0.9, clamp: true).predictedGlucose.last!.quantity.doubleValue(for: unit))
+    }
+
     // MARK: - Retrospective correction gains
 
     func testStandardRCRiseScale() {
@@ -372,7 +452,7 @@ final class AlgorithmExperimentsTests: XCTestCase {
         XCTAssertEqual(back.experiments, [.guardAndRunway])
         XCTAssertEqual(back.volatilityBaseline, 4.2)
         XCTAssertEqual(ExperimentOption.allCases, [.guardAndRunway, .integralRetrospectiveCorrection, .glucoseBasedApplicationFactor,
-                                                   .slowRetrospectiveCorrection])
+                                                   .slowRetrospectiveCorrection, .negativeInsulinClamp])
     }
 
     func testFixtureRoundTripCarriesACombination() throws {

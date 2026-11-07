@@ -343,7 +343,13 @@ public struct Algorithm {
             }
 
             if algorithmEffectsOptions.contains(.insulin) {
-                effects.append(insulinEffects)
+                // Negative insulin clamp: only the forecast sees the clamped series. `insulinEffects` stays raw
+                // because the counteraction effects (carb absorption) were computed from it.
+                if experiments.contains(.negativeInsulinClamp), let activeInsulin, activeInsulin < 0 {
+                    effects.append(clampNegativeInsulinEffect(insulinEffects))
+                } else {
+                    effects.append(insulinEffects)
+                }
             }
 
             if algorithmEffectsOptions.contains(.retrospection) {

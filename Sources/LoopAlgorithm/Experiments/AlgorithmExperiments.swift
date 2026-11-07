@@ -60,6 +60,15 @@ public enum ExperimentOption: String, Codable, CaseIterable, Sendable {
     /// glucose history reads as unexplained rise and pushes the level up: pass carbs for the whole history.
     /// With 12 h of history the level reaches only about 40 % of its working value.
     case slowRetrospectiveCorrection
+
+    /// Negative insulin clamp: while insulin on board is negative (less insulin delivered than scheduled
+    /// basal), the insulin effect in the glucose forecast is not allowed to rise. Each rising step of the
+    /// cumulative insulin effect is replaced by a flat step, so the missing insulin no longer raises the
+    /// forecast and no correction is made for it. Falling steps are kept. Insulin on board and the insulin
+    /// effect used to infer carb absorption (insulin counteraction) stay unclamped. It applies to the
+    /// forecast, automatic dosing and bolus recommendations alike. With insulin on board at zero or above
+    /// it changes nothing.
+    case negativeInsulinClamp
 }
 
 /// Loop's glucose-based application factor (`glucoseBasedApplicationFactor`).
