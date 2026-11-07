@@ -483,24 +483,25 @@ final class AlgorithmExperimentsTests: XCTestCase {
     // MARK: - Glucose-based application factor
 
     func testGlucoseBasedApplicationFactorRamp() {
-        // Lower target 100: the ramp runs 0.2 at 110 to 0.8 at 200.
-        XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 90, lowerTarget: 100), 0.2, accuracy: 1e-12)
-        XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 110, lowerTarget: 100), 0.2, accuracy: 1e-12)
-        XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 155, lowerTarget: 100), 0.5, accuracy: 1e-12)
+        // Lower target 100: the ramp runs 0.4 at 110 to 0.8 at 200.
+        XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 90, lowerTarget: 100), 0.4, accuracy: 1e-12)
+        XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 110, lowerTarget: 100), 0.4, accuracy: 1e-12)
+        XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 155, lowerTarget: 100), 0.6, accuracy: 1e-12)
         XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 200, lowerTarget: 100), 0.8, accuracy: 1e-12)
         XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 260, lowerTarget: 100), 0.8, accuracy: 1e-12)
-        // Lower target 90: 0.2 at 100, 0.5 at 150.
-        XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 150, lowerTarget: 90), 0.5, accuracy: 1e-12)
+        // Lower target 90: 0.4 at 100, 0.6 at 150.
+        XCTAssertEqual(GlucoseBasedApplicationFactor.factor(glucose: 150, lowerTarget: 90), 0.6, accuracy: 1e-12)
     }
 
     func testGlucoseBasedApplicationFactorReplacesTheConstantForAutomaticBolusOnly() {
         let now = ISO8601DateFormatter().date(from: "2024-01-03T12:00:00+0000")!
         var input = AlgorithmInputFixture.mock(for: now)
         input.glucoseHistory = glucoseSeries(Array(repeating: 155, count: 12), endingAt: now.addingTimeInterval(.minutes(-1)))
-        // Mock lower target 100, glucose 155: the factor is 0.5, against the default 0.4.
+        // Mock lower target 100, glucose 155: the factor is 0.6, against the default 0.4.
         input.recommendationType = .automaticBolus
         var constant = input
-        constant.automaticBolusApplicationFactor = 0.5
+        // The ramp value itself, not the literal 0.6: it differs in the last bit, and the output is compared exactly.
+        constant.automaticBolusApplicationFactor = GlucoseBasedApplicationFactor.factor(glucose: 155, lowerTarget: 100)
         input.automaticBolusApplicationFactor = 0.4
         input.experiments = [.glucoseBasedApplicationFactor]
         let gbaf = Algorithm.run(input: input)

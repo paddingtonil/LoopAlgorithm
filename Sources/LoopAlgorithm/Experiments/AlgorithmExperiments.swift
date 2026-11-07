@@ -41,7 +41,7 @@ public enum ExperimentOption: String, Codable, CaseIterable, Sendable {
     case integralRetrospectiveCorrection
 
     /// Glucose-based application factor, for automatic-bolus dosing: the share of the correction given
-    /// now rises with current glucose, from 0.2 at the lower correction target + 10 mg/dL to 0.8 at
+    /// now rises with current glucose, from 0.4 at the lower correction target + 10 mg/dL to 0.8 at
     /// 200 mg/dL, instead of a constant. It replaces `AlgorithmInput.automaticBolusApplicationFactor`
     /// and, through it, the automatic-bolus cap. Temp-basal dosing is unaffected.
     case glucoseBasedApplicationFactor
@@ -73,7 +73,7 @@ public enum ExperimentOption: String, Codable, CaseIterable, Sendable {
 
 /// Loop's glucose-based application factor (`glucoseBasedApplicationFactor`).
 enum GlucoseBasedApplicationFactor {
-    static let minFactor = 0.2
+    static let minFactor = 0.4
     static let maxFactor = 0.8
     static let lowerTargetDelta = 10.0   // mg/dL above the lower correction target where the ramp starts
     static let rampTop = 200.0           // mg/dL where the factor reaches maxFactor
