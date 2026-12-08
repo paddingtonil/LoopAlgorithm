@@ -60,6 +60,40 @@ public enum ExperimentOption: String, Codable, CaseIterable, Sendable {
     /// glucose history reads as unexplained rise and pushes the level up: pass carbs for the whole history.
     /// With 12 h of history the level reaches only about 40 % of its working value.
     case slowRetrospectiveCorrection
+
+    /// Negative IOB clamp: while active insulin is negative (for example after a long suspension or low
+    /// temp basal), it counts as 0 for dosing.
+    /// - **Forecast.** The insulin effect is capped at its value at the prediction start, so negative IOB
+    ///   no longer raises predicted glucose. Any real fall from insulin is kept. Only the forecast copy is
+    ///   clamped: insulin counteraction, carb absorption and retrospective correction use the true effect,
+    ///   and `AlgorithmOutput.effects.insulin` is unchanged.
+    /// - **Active insulin limit.** The headroom under the maximum active insulin is computed from
+    ///   max(0, IOB), so negative IOB never raises it above the limit.
+    /// `AlgorithmOutput.activeInsulin` still reports the true value. With zero or positive IOB the
+    /// experiment changes nothing.
+    case negativeIOBClamp
+}
+
+/// The negative IOB clamp (`negativeIOBClamp`).
+enum NegativeIOBClamp {
+    /// `effects` with every point after `start` capped at the effect's value at `start`, when
+    /// `activeInsulin` is negative; otherwise `effects` unchanged.
+    static func forecastInsulinEffects(_ effects: [GlucoseEffect], activeInsulin: Double?, at start: Date) -> [GlucoseEffect] {
+        guard let activeInsulin, activeInsulin < 0,
+              let baseline = effects.last(where: { $0.startDate <= start }) ?? effects.first
+        else {
+            return effects
+        }
+        return effects.map { effect in
+            guard effect.startDate > baseline.startDate, effect.mgdl > baseline.mgdl else { return effect }
+            return GlucoseEffect(startDate: effect.startDate, mgdl: baseline.mgdl)
+        }
+    }
+
+    /// Active insulin as the maximum active insulin limit sees it.
+    static func activeInsulinForLimit(_ activeInsulin: Double) -> Double {
+        Swift.max(0, activeInsulin)
+    }
 }
 
 /// Loop's glucose-based application factor (`glucoseBasedApplicationFactor`).
