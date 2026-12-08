@@ -343,7 +343,10 @@ public struct Algorithm {
             }
 
             if algorithmEffectsOptions.contains(.insulin) {
-                effects.append(insulinEffects)
+                // Negative IOB clamp (experiment): the forecast copy only; ICE above used the true effect.
+                effects.append(experiments.contains(.negativeIOBClamp)
+                    ? NegativeIOBClamp.forecastInsulinEffects(insulinEffects, activeInsulin: activeInsulin, at: start)
+                    : insulinEffects)
             }
 
             if algorithmEffectsOptions.contains(.retrospection) {
@@ -1018,6 +1021,10 @@ public struct Algorithm {
             }
 
             let maxActiveInsulin = input.maxBolus * (input.maxActiveInsulinMultiplier ?? 2)
+            // Negative IOB clamp (experiment): negative IOB never raises the headroom above the limit.
+            let activeInsulinForLimit = input.experiments.contains(.negativeIOBClamp)
+                ? NegativeIOBClamp.activeInsulinForLimit(prediction.activeInsulin!)
+                : prediction.activeInsulin!
 
             switch input.recommendationType {
             case .manualBolus:
@@ -1032,7 +1039,7 @@ public struct Algorithm {
                     for: correction,
                     applicationFactor: automaticBolusApplicationFactor(input: input, currentGlucose: latestGlucose),
                     neutralBasalRate: scheduledBasalRate,
-                    activeInsulin: prediction.activeInsulin!,
+                    activeInsulin: activeInsulinForLimit,
                     maxBolus: input.maxBolus,
                     maxBasalRate: input.maxBasalRate,
                     maxActiveInsulin: maxActiveInsulin)
@@ -1041,7 +1048,7 @@ public struct Algorithm {
                 let recommendation = recommendTempBasal(
                     for: correction,
                     neutralBasalRate: scheduledBasalRate,
-                    activeInsulin: prediction.activeInsulin!,
+                    activeInsulin: activeInsulinForLimit,
                     maxBolus: input.maxBolus,
                     maxBasalRate: input.maxBasalRate,
                     maxActiveInsulin: maxActiveInsulin)

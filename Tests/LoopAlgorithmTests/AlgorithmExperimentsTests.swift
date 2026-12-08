@@ -372,7 +372,7 @@ final class AlgorithmExperimentsTests: XCTestCase {
         XCTAssertEqual(back.experiments, [.guardAndRunway])
         XCTAssertEqual(back.volatilityBaseline, 4.2)
         XCTAssertEqual(ExperimentOption.allCases, [.guardAndRunway, .integralRetrospectiveCorrection, .glucoseBasedApplicationFactor,
-                                                   .slowRetrospectiveCorrection])
+                                                   .slowRetrospectiveCorrection, .negativeIOBClamp])
     }
 
     func testFixtureRoundTripCarriesACombination() throws {
@@ -433,6 +433,92 @@ final class AlgorithmExperimentsTests: XCTestCase {
             let standard = Algorithm.run(input: input)
             input.experiments = [.glucoseBasedApplicationFactor]
             assertSameOutput(standard, Algorithm.run(input: input))
+        }
+    }
+
+    // MARK: - Negative IOB clamp
+
+    /// The mock with basal suspended for the last 3 h of a 1 U/h schedule: about -2 U of active insulin.
+    private func negativeIOBInput(at now: Date) -> AlgorithmInputFixture {
+        var input = AlgorithmInputFixture.mock(for: now)
+        input.doses = [FixtureInsulinDose(deliveryType: .basal, startDate: now.addingTimeInterval(.hours(-3)), endDate: now, volume: 0)]
+        return input
+    }
+
+    func testNegativeIOBClampCapsRisingInsulinEffectAfterStart() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let effects = [
+            GlucoseEffect(startDate: start.addingTimeInterval(.minutes(-5)), mgdl: -2),
+            GlucoseEffect(startDate: start, mgdl: 0),
+            GlucoseEffect(startDate: start.addingTimeInterval(.minutes(5)), mgdl: 3),
+            GlucoseEffect(startDate: start.addingTimeInterval(.minutes(10)), mgdl: -1),
+            GlucoseEffect(startDate: start.addingTimeInterval(.minutes(15)), mgdl: 8),
+        ]
+        let clamped = NegativeIOBClamp.forecastInsulinEffects(effects, activeInsulin: -1.5, at: start)
+        // History and the point at start are kept, rises after start stop at the start value, falls are kept.
+        XCTAssertEqual(clamped.map(\.mgdl), [-2, 0, 0, -1, 0])
+        XCTAssertEqual(clamped.map(\.startDate), effects.map(\.startDate))
+        // Zero, positive or unknown IOB: unchanged.
+        XCTAssertEqual(NegativeIOBClamp.forecastInsulinEffects(effects, activeInsulin: 0, at: start), effects)
+        XCTAssertEqual(NegativeIOBClamp.forecastInsulinEffects(effects, activeInsulin: 0.7, at: start), effects)
+        XCTAssertEqual(NegativeIOBClamp.forecastInsulinEffects(effects, activeInsulin: nil, at: start), effects)
+        XCTAssertEqual(NegativeIOBClamp.forecastInsulinEffects([], activeInsulin: -1, at: start), [])
+        XCTAssertEqual(NegativeIOBClamp.activeInsulinForLimit(-2.5), 0)
+        XCTAssertEqual(NegativeIOBClamp.activeInsulinForLimit(1.25), 1.25)
+    }
+
+    func testNegativeIOBClampLowersTheForecastButKeepsTheReportedIOBAndEffects() {
+        let now = ISO8601DateFormatter().date(from: "2024-01-03T12:00:00+0000")!
+        var input = negativeIOBInput(at: now)
+        let standard = Algorithm.run(input: input)
+        input.experiments = [.negativeIOBClamp]
+        let clamped = Algorithm.run(input: input)
+
+        XCTAssertLessThan(standard.activeInsulin!, 0)
+        XCTAssertEqual(clamped.activeInsulin, standard.activeInsulin)
+        XCTAssertEqual(clamped.effects.insulin, standard.effects.insulin)
+        XCTAssertEqual(clamped.predictedGlucose.count, standard.predictedGlucose.count)
+        for (c, s) in zip(clamped.predictedGlucose, standard.predictedGlucose) {
+            XCTAssertLessThanOrEqual(c.quantity.doubleValue(for: unit), s.quantity.doubleValue(for: unit) + 1e-9)
+        }
+        XCTAssertLessThan(clamped.predictedGlucose.last!.quantity.doubleValue(for: unit),
+                          standard.predictedGlucose.last!.quantity.doubleValue(for: unit))
+        // A lower forecast never asks for more insulin.
+        XCTAssertLessThanOrEqual(clamped.recommendation!.automatic!.basalAdjustment.unitsPerHour,
+                                 standard.recommendation!.automatic!.basalAdjustment.unitsPerHour)
+    }
+
+    func testNegativeIOBClampKeepsTheActiveInsulinLimit() {
+        // Max bolus 1 U: the limit is 2 U. With about -2 U of IOB the standard headroom is about 4 U; clamped it is 2 U,
+        // so a 30 min temp may run at most 2 U × 2 + 1 U/h scheduled = 5 U/h.
+        let now = ISO8601DateFormatter().date(from: "2024-01-03T12:00:00+0000")!
+        var input = negativeIOBInput(at: now)
+        input.maxBolus = 1
+        input.glucoseHistory = glucoseSeries([250, 255, 260, 265], endingAt: now.addingTimeInterval(.minutes(-1)))
+        input.experiments = [.negativeIOBClamp]
+        let clamped = Algorithm.run(input: input)
+        XCTAssertLessThanOrEqual(clamped.recommendation!.automatic!.basalAdjustment.unitsPerHour, 5 + 1e-9)
+
+        input.recommendationType = .automaticBolus
+        XCTAssertLessThanOrEqual(Algorithm.run(input: input).recommendation!.automatic!.bolusUnits ?? 0, 2 + 1e-9)
+    }
+
+    func testNegativeIOBClampChangesNothingWithoutNegativeIOB() {
+        let now = ISO8601DateFormatter().date(from: "2024-01-03T12:00:00+0000")!
+        var input = AlgorithmInputFixture.mock(for: now)
+        for type in [DoseRecommendationType.tempBasal, .automaticBolus, .manualBolus] {
+            input.recommendationType = type
+            input.experiments = []
+            let standard = Algorithm.run(input: input)
+            input.experiments = [.negativeIOBClamp]
+            assertSameOutput(standard, Algorithm.run(input: input))
+        }
+        for name in ["suspend", "carbs_with_isf_change"] {
+            var scenario = loadScenario(name)
+            let standard = Algorithm.run(input: scenario)
+            guard let iob = standard.activeInsulin, iob >= 0 else { continue }
+            scenario.experiments = [.negativeIOBClamp]
+            assertSameOutput(standard, Algorithm.run(input: scenario))
         }
     }
 }
